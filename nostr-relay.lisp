@@ -494,18 +494,66 @@ proxy). Falls back to the peer address, or \"unknown\" when nothing is known."
    (ironclad:digest-sequence :sha256
                              (babel:string-to-octets string :encoding :utf-8))))
 
+;; Serialization for the event ID. yason writes characters outside the BMP
+;; (most emoji) as escaped surrogate pairs, but NIP-01 hashes them as raw
+;; UTF-8, so the ID is serialized here instead of with yason.
+;;
+;; Clients disagree on control characters, so there are three styles:
+;;   :nip01  - escape " \ \n \r \t \b \f, leave other control characters raw
+;;   :escape - also escape other control characters as \u00xx
+;;             (JSON.stringify, older go-nostr)
+;;   :minimal - escape only " \ \n \r \t (current go-nostr and nak)
+(defun write-id-string (string stream style)
+  (write-char #\" stream)
+  (loop for ch across string
+        for code = (char-code ch)
+        do (case ch
+             (#\" (write-string "\\\"" stream))
+             (#\\ (write-string "\\\\" stream))
+             (#\Newline (write-string "\\n" stream))
+             (#\Return (write-string "\\r" stream))
+             (#\Tab (write-string "\\t" stream))
+             (t
+              (cond
+                ((and (= code 8) (not (eq style :minimal))) (write-string "\\b" stream))
+                ((and (= code 12) (not (eq style :minimal))) (write-string "\\f" stream))
+                ((and (< code 32) (eq style :escape)) (format stream "\\u~(~4,'0x~)" code))
+                (t (write-char ch stream))))))
+  (write-char #\" stream))
+
+(defun write-id-json (obj stream style)
+  (cond
+    ((stringp obj) (write-id-string obj stream style))
+    ((integerp obj) (format stream "~D" obj))
+    ((or (consp obj) (and (vectorp obj) (not (stringp obj))))
+     (write-char #\[ stream)
+     (let ((first t))
+       (map nil (lambda (x)
+                  (unless first (write-char #\, stream))
+                  (setf first nil)
+                  (write-id-json x stream style))
+            obj))
+     (write-char #\] stream))
+    ((null obj) (write-string "[]" stream))
+    (t (yason:encode obj stream))))
+
 ;; Compute event ID
-(defun compute-event-id (event)
+(defun compute-event-id (event &optional (style :nip01))
   "Compute Nostr event ID"
   (let* ((pubkey (event-field "pubkey" event))
          (created-at (event-field "created_at" event))
          (kind (event-field "kind" event))
-         (tags-raw (event-field "tags" event))
-         (tags (if (null tags-raw) (vector) tags-raw))
+         (tags (event-field "tags" event))
          (content (event-field "content" event))
-         (serialized (encode-json-string
-                      (list 0 pubkey created-at kind tags content))))
+         (serialized (with-output-to-string (s)
+                       (write-id-json (list 0 pubkey created-at kind (or tags (vector)) content)
+                                      s style))))
     (sha256-hex serialized)))
+
+(defun event-id-matches-p (event id)
+  "True when ID matches the event under any of the serialization styles"
+  (some (lambda (style) (string= id (compute-event-id event style)))
+        '(:nip01 :escape :minimal)))
 
 ;; Convert hex string to byte array
 (defun hex-to-bytes (hex-string)
@@ -559,12 +607,11 @@ proxy). Falls back to the peer address, or \"unknown\" when nothing is known."
   (handler-case
       (let ((id (event-field "id" event))
             (pubkey (event-field "pubkey" event))
-            (sig (event-field "sig" event))
-            (computed-id (compute-event-id event)))
+            (sig (event-field "sig" event)))
         (log:info "Event ID: ~A" id)
-        (log:info "Computed ID: ~A" computed-id)
         ;; Verify ID
-        (unless (string= id computed-id)
+        (unless (and (stringp id) (event-id-matches-p event id))
+          (log:info "Computed ID: ~A" (compute-event-id event))
           (log:error "Invalid event ID")
           (return-from verify-event nil))
         ;; Verify signature
