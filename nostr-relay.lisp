@@ -303,7 +303,7 @@
 
 ;; Limits advertised in the NIP-11 limitation object; enforced on incoming
 ;; messages, REQ subscriptions and EVENT submissions.
-(defparameter *max-message-length* 65536)
+(defparameter *max-message-length* 524288)
 (defparameter *max-subscriptions* 20)
 (defparameter *max-filters* 10)
 (defparameter *max-subid-length* 100)
