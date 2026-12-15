@@ -23,6 +23,17 @@
 
 (ql:quickload '(:websocket-driver :clack :clack-handler-hunchentoot :yason :postmodern :ironclad :babel :alexandria :secp256k1 :bordeaux-threads :split-sequence :log4cl) :silent t)
 
+;; clackup looks up the handler as CLACK/HANDLER/HUNCHENTOOT and the default
+;; middleware as LACK/MIDDLEWARE/BACKTRACE, and loads a missing one through
+;; Quicklisp. The runtime image has no sources or fasls, so that load fails;
+;; load the middleware now and give the handler package the name it is looked
+;; up by.
+(ql:quickload :lack-middleware-backtrace :silent t)
+(let ((pkg (find-package :clack.handler.hunchentoot)))
+  (unless (find-package "CLACK/HANDLER/HUNCHENTOOT")
+    (rename-package pkg (package-name pkg)
+                    (cons "CLACK/HANDLER/HUNCHENTOOT" (package-nicknames pkg)))))
+
 ;; Try to load secp256k1 if available
 (handler-case
     (ql:quickload :secp256k1 :silent t)
