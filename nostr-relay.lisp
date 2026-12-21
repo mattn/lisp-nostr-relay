@@ -305,7 +305,7 @@
 ;; messages, REQ subscriptions and EVENT submissions.
 (defparameter *max-message-length* 524288)
 (defparameter *max-subscriptions* 20)
-(defparameter *max-filters* 10)
+(defparameter *max-filters* 32)
 (defparameter *max-subid-length* 100)
 (defparameter *max-event-tags* 2000)
 (defparameter *max-content-length* 65536)
